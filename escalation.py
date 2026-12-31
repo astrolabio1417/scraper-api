@@ -95,17 +95,17 @@ def with_escalation(store, req, attempt, target_stealth_ok=None, tag=""):
     seen = store.get(name).cookies.copy()
     used_cached_session = bool(pick_cookies(seen, req.session_cookies))
 
-    if store.get(key).plain_works is not False or used_cached_session:
-        try:
-            value, _ = try_attempt("plain")
-        except TransportError as exc:
-            return None, f"Upstream unreachable: {exc}"
-        if value is not None:
-            log.info("[%s] Succeeded without stealth.", tag)
-            store.set_status(key, not used_cached_session)
-            if used_cached_session:
-                transport.renew_if_aging(store, req.url)
-            return value, None
+    # Always try plain: a skipped plain attempt never clears a stale blocked verdict.
+    try:
+        value, _ = try_attempt("plain")
+    except TransportError as exc:
+        return None, f"Upstream unreachable: {exc}"
+    if value is not None:
+        log.info("[%s] Succeeded without stealth.", tag)
+        store.set_status(key, not used_cached_session)
+        if used_cached_session:
+            transport.renew_if_aging(store, req.url)
+        return value, None
 
     store.set_status(key, False)
     if store.in_cooldown(key):

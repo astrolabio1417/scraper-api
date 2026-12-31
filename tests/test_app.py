@@ -175,3 +175,16 @@ def test_session_endpoint(client, store):
         "a.example": {"cookies": {"cf_clearance": "x"}, "headers": {}}
     }
     assert client.get("/api/session?domain=b.example").status_code == 404
+
+
+def test_a_blocked_verdict_retries_plain_once_the_host_recovers(monkeypatch, client, store):
+    """One transient 503 must not pin a cookie-less CDN to the browser path forever."""
+    launches = []
+    monkeypatch.setattr(transport, "refresh_session", lambda *a, **k: launches.append(a))
+    monkeypatch.setattr(transport, "stream", lambda *a: ("img", "image/jpeg"))
+    store.set_status("cdn.example/images", False)
+    store.get("cdn.example/images").stealth_failed_at = time.monotonic()
+
+    assert client.get("/api/download?url=https://x.cdn.example/images/a.jpg").status_code == 200
+    assert launches == []
+    assert store.get("cdn.example/images").plain_works is True
