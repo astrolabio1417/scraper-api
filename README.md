@@ -1,6 +1,6 @@
 # Scraper API
 
-Small Flask API that fetches pages through a normal HTTP session first and falls back to a headless stealth browser session when the target is blocked. It also exposes a streaming download endpoint and a session inspection endpoint.
+Small Flask API that fetches pages through a normal HTTP session first and falls back to a stealth browser session when the target is blocked. It also exposes a streaming download endpoint and a session inspection endpoint.
 
 ## Features
 
@@ -126,6 +126,7 @@ curl "http://localhost:5001/api/session?domain=example.com"
 | `proxy` | unset | Proxy URL for both paths, e.g. `socks5://user:pass@host:1080` |
 | `STEALTH_COOLDOWN_S` | `900` | Seconds to stop launching browsers at a domain after stealth failed |
 | `CHALLENGE_WAIT_S` | `30` | Seconds to wait for a challenge to clear in the browser |
+| `SOLVE_DEADLINE_S` | `120` | Seconds a multi-stage challenge may take before the solve gives up |
 | `SOLVE_IDLE_MS` | `5000` | Cap on each network-idle wait during a solve; a challenge page never goes idle |
 | `RENEW_AFTER_S` | `600` | Age at which a solved session is re-solved in the background; keep it under the site's clearance lifetime |
 | `LOG_LEVEL` | `INFO` | Python logging level |
@@ -133,5 +134,5 @@ curl "http://localhost:5001/api/session?domain=example.com"
 ## Notes
 
 - Session data is stored in memory only and is lost when the process restarts.
-- The stealth fallback may launch a headless Chromium and take longer than a normal request.
+- The stealth fallback may launch a Chromium on a virtual display (Xvfb, started on demand unless `DISPLAY` is set) and take longer than a normal request.
 - The API is intended for scraping-friendly use cases where some targets require browser-based challenge solving.

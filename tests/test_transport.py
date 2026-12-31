@@ -109,6 +109,37 @@ def test_idle_cap_reaches_scraplings_own_wait():
     assert waits == [5000, 5000, 2000]
 
 
+def solver_page(contents, frame=None):
+    clicks = []
+    feed = iter(contents)
+    page = SimpleNamespace(
+        content=lambda: next(feed),
+        wait_for_timeout=lambda ms: None,
+        frame=lambda url: frame,
+        mouse=SimpleNamespace(click=lambda x, y, delay: clicks.append((x, y))),
+    )
+    return page, clicks
+
+
+def test_solver_waits_through_every_stage_and_clicks_the_checkbox():
+    from scrapling.engines._browsers import _stealth
+
+    assert hasattr(_stealth, "__CF_PATTERN__")
+    wall = "<script>window._cf_chl_opt = {cType: 'precursor_interstitial'}</script>"
+    box = {"x": 100, "y": 200, "width": 300, "height": 65}
+    widget = SimpleNamespace(frame_element=lambda: SimpleNamespace(bounding_box=lambda: box))
+    page, clicks = solver_page([wall, wall, wall, wall, "<pre>{}</pre>"], widget)
+    transport.IdleCappedSession._cloudflare_solver(SimpleNamespace(), page)
+    assert clicks == [(127, 226)]
+
+
+def test_solver_gives_up_at_the_deadline(monkeypatch):
+    monkeypatch.setattr(transport, "SOLVE_DEADLINE_S", 0)
+    page, clicks = solver_page(["<script>_cf_chl_opt</script>"])
+    transport.IdleCappedSession._cloudflare_solver(SimpleNamespace(), page)
+    assert clicks == []
+
+
 def aged_jar(store, age):
     d = store.get("walled.example")
     d.cookies, d.headers = {"cf_clearance": "old"}, {"user-agent": "ua-old"}

@@ -2,12 +2,15 @@ import json
 import logging
 import os
 import socket
+import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
 
 from curl_cffi import requests as curl
 from flask import Response, stream_with_context
+from patchright.sync_api import Error as BrowserError
+from scrapling.engines._browsers._stealth import __CF_PATTERN__
 from scrapling.fetchers import StealthySession
 
 from cloudflare import is_blocked
@@ -20,14 +23,42 @@ CHALLENGE_WAIT_S = int(os.environ.get("CHALLENGE_WAIT_S", "30"))
 SOLVE_IDLE_MS = int(os.environ.get("SOLVE_IDLE_MS", "5000"))
 # re-solve a jar this old in the background, before the site's clearance lapses (~15 min seen)
 RENEW_AFTER_S = int(os.environ.get("RENEW_AFTER_S", "600"))
+SOLVE_DEADLINE_S = int(os.environ.get("SOLVE_DEADLINE_S", "120"))
+# the widget spins before its checkbox shows, and a click needs time to verify
+CLICK_EVERY_S = 8
+_display_lock = threading.Lock()
 
 
 class IdleCappedSession(StealthySession):
-    """StealthySession whose network-idle waits give up after SOLVE_IDLE_MS."""
+    """StealthySession whose network-idle waits give up after SOLVE_IDLE_MS.
+
+    Its solver sits through every stage of a multi-stage challenge, which
+    scrapling's own gives up on or mistakes for solved."""
 
     @staticmethod
     def _wait_for_networkidle(page, timeout=None):
         StealthySession._wait_for_networkidle(page, min(timeout or SOLVE_IDLE_MS, SOLVE_IDLE_MS))
+
+    def _cloudflare_solver(self, page, _attempts=0):
+        if not is_blocked(200, page.content()):
+            return super()._cloudflare_solver(page, _attempts)
+        deadline, clicked_at = time.monotonic() + SOLVE_DEADLINE_S, 0.0
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(500)
+            try:
+                if not is_blocked(200, page.content()):
+                    return
+                frame = page.frame(url=__CF_PATTERN__)
+                if frame is None or time.monotonic() - clicked_at < CLICK_EVERY_S:
+                    continue
+                box = frame.frame_element().bounding_box()
+                if box and box["width"] > 50:
+                    page.wait_for_timeout(1500)
+                    page.mouse.click(box["x"] + 27, box["y"] + 26, delay=150)
+                    clicked_at = time.monotonic()
+            except BrowserError:
+                # the page navigates between stages
+                continue
 
 
 class TransportError(Exception):
@@ -116,12 +147,22 @@ def browser_proxy():
     return proxy.replace(host, socket.gethostbyname(host), 1)
 
 
+def ensure_display():
+    """Start a virtual display once: Cloudflare never clears a headless Chromium."""
+    with _display_lock:
+        if not os.environ.get("DISPLAY"):
+            subprocess.Popen(["Xvfb", ":99", "-screen", "0", "1920x1080x24", "-nolisten", "tcp"])
+            os.environ["DISPLAY"] = ":99"
+            time.sleep(1)
+
+
 def run_stealth(url):
     """Returns (cookies, headers). The UA is returned because cf_clearance is bound to it.
     An unchallenged page yields a jar with no clearance in it."""
     log.info("[stealth] Starting run on %s.", url)
+    ensure_display()
     with IdleCappedSession(
-        headless=True,
+        headless=False,
         solve_cloudflare=True,
         proxy=browser_proxy(),
         google_search=False,

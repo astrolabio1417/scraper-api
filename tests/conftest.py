@@ -45,6 +45,7 @@ def fake_stealth(monkeypatch):
                 )
 
         monkeypatch.setattr(transport, "IdleCappedSession", Session)
+        monkeypatch.setenv("DISPLAY", ":0")
         return visited
 
     return fake
