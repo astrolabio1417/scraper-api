@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - camoufox
 
 env:
   REGISTRY: ghcr.io
@@ -94,8 +95,10 @@ jobs:
 
       - name: Create manifest and push
         working-directory: /tmp/digests
+        env:
+          TAG: ${{ github.ref_name == 'main' && 'latest' || github.ref_name }}
         run: |
           docker buildx imagetools create \
-            -t $REGISTRY/$IMAGE_NAME:latest \
+            -t $REGISTRY/$IMAGE_NAME:$TAG \
             -t $REGISTRY/$IMAGE_NAME:${{ github.sha }} \
             $(printf "$REGISTRY/$IMAGE_NAME@sha256:%s " *)
