@@ -1,6 +1,5 @@
 import threading
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -47,7 +46,7 @@ def test_stealth_stores_cookies_and_browser_ua(fake_stealth):
     store = SessionStore()
     refresh_session(store, "https://walled.example/p")
     d = store.get("walled.example")
-    assert (d.cookies, d.headers) == ({"cf_clearance": "good"}, {"user-agent": "Chrome/150.0"})
+    assert (d.cookies, d.headers) == ({"cf_clearance": "good"}, {"user-agent": "Firefox/159.0"})
 
 
 def test_localised_challenge_is_not_stored_as_a_solved_session(fake_stealth):
@@ -80,33 +79,19 @@ def test_stealth_opens_exactly_the_url_it_is_given(fake_stealth):
     assert visited == ["https://host-a.example/f/abc"]
 
 
-def test_browser_proxy_hands_chromium_an_ip(monkeypatch):
+def test_browser_proxy_splits_credentials_out_of_the_url(monkeypatch):
     monkeypatch.setattr(transport, "proxy", None)
     assert transport.browser_proxy() is None
 
     monkeypatch.setattr(transport, "proxy", "socks5://px.web.1:1080")
-    monkeypatch.setattr(transport.socket, "gethostbyname", lambda h: "10.0.0.7")
-    assert transport.browser_proxy() == "socks5://10.0.0.7:1080"
+    assert transport.browser_proxy() == {"server": "socks5://px.web.1:1080"}
 
-    monkeypatch.setattr(transport, "proxy", "http://u:p@px.web.1:8080")
-    assert transport.browser_proxy() == "http://u:p@10.0.0.7:8080"
-
-    for untouched in ["socks5://px.example:1080", "http://[::1]:8080", "px.web.1:1080"]:
-        monkeypatch.setattr(transport, "proxy", untouched)
-        assert transport.browser_proxy() == untouched
-
-
-def test_idle_cap_reaches_scraplings_own_wait():
-    """The override shadows a private scrapling method; an upgrade that renames it
-    would silently bring the full-timeout wait back."""
-    from scrapling.fetchers import StealthySession
-
-    assert hasattr(StealthySession, "_wait_for_networkidle")
-    waits = []
-    page = SimpleNamespace(wait_for_load_state=lambda state, timeout: waits.append(timeout))
-    for asked in (None, 30000, 2000):
-        transport.IdleCappedSession._wait_for_networkidle(page, asked)
-    assert waits == [5000, 5000, 2000]
+    monkeypatch.setattr(transport, "proxy", "http://u:p@px.example:8080")
+    assert transport.browser_proxy() == {
+        "server": "http://px.example:8080",
+        "username": "u",
+        "password": "p",
+    }
 
 
 def aged_jar(store, age):

@@ -1,33 +1,22 @@
 import json
 import logging
 import os
-import socket
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlparse
 
+from camoucat.sync_api import Camoucat
 from curl_cffi import requests as curl
 from flask import Response, stream_with_context
-from scrapling.fetchers import StealthySession
 
 from cloudflare import is_blocked
 from sessions import host
 
 log = logging.getLogger("scraper")
 proxy = os.environ.get("proxy")
-CHALLENGE_WAIT_S = int(os.environ.get("CHALLENGE_WAIT_S", "30"))
-# a challenge page polls forever, so an uncapped idle wait burned the whole timeout per click
-SOLVE_IDLE_MS = int(os.environ.get("SOLVE_IDLE_MS", "5000"))
+CHALLENGE_WAIT_S = int(os.environ.get("CHALLENGE_WAIT_S", "90"))
 # re-solve a jar this old in the background, before the site's clearance lapses (~15 min seen)
 RENEW_AFTER_S = int(os.environ.get("RENEW_AFTER_S", "600"))
-
-
-class IdleCappedSession(StealthySession):
-    """StealthySession whose network-idle waits give up after SOLVE_IDLE_MS."""
-
-    @staticmethod
-    def _wait_for_networkidle(page, timeout=None):
-        StealthySession._wait_for_networkidle(page, min(timeout or SOLVE_IDLE_MS, SOLVE_IDLE_MS))
 
 
 class TransportError(Exception):
@@ -35,11 +24,11 @@ class TransportError(Exception):
 
 
 def light_session(headers, cookies):
-    """Chrome impersonation: Cloudflare fingerprints TLS against the stealth browser's UA.
+    """Firefox impersonation: Cloudflare fingerprints TLS against the stealth browser's UA.
     socks5h resolves DNS at the proxy; socks5 resolves locally and fails."""
     curl_proxy = proxy.replace("socks5://", "socks5h://", 1) if proxy else None
     return curl.Session(
-        impersonate="chrome",
+        impersonate="firefox",
         headers=headers,
         cookies=cookies,
         proxy=curl_proxy,
@@ -109,29 +98,48 @@ def stream(url, headers, cookies):
 
 
 def browser_proxy():
-    """Chromium rejects a proxy host ending in a number (px.web.1), so hand it the IP."""
-    host = urlsplit(proxy or "").hostname or ""
-    if not host.rsplit(".", 1)[-1].isdigit():
-        return proxy
-    return proxy.replace(host, socket.gethostbyname(host), 1)
+    if not proxy:
+        return None
+    u = urlparse(proxy)
+    out = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
+    if u.username:
+        out["username"], out["password"] = u.username, u.password or ""
+    return out
 
 
 def run_stealth(url):
-    """Returns (cookies, headers). The UA is returned because cf_clearance is bound to it.
+    """Returns (cookies, headers). geoip=True: Turnstile fails when locale/timezone
+    mismatch the egress IP. The UA is returned because cf_clearance is bound to it.
     An unchallenged page yields a jar with no clearance in it."""
     log.info("[stealth] Starting run on %s.", url)
-    with IdleCappedSession(
-        headless=True,
-        solve_cloudflare=True,
-        proxy=browser_proxy(),
-        google_search=False,
-        timeout=CHALLENGE_WAIT_S * 1000,
+    with Camoucat(
+        headless=True, humanize=True, geoip=True, proxy=browser_proxy(), telemetry=False
     ) as browser:
-        page = browser.fetch(url)
-    if is_blocked(page.status, page.body.decode("utf-8", errors="ignore")):
-        raise RuntimeError(f"challenge still present on {url}")
-    cookies = {c["name"]: str(c["value"]) for c in page.cookies}
-    return cookies, {"user-agent": page.request_headers["user-agent"]}
+        page = browser.new_page()
+        nav = {"status": 200}
+
+        def _note(resp):
+            if resp.request.is_navigation_request() and resp.frame is page.main_frame:
+                nav["status"] = resp.status
+
+        page.on("response", _note)
+        page.goto(url, wait_until="domcontentloaded")
+
+        def challenged():
+            try:
+                return is_blocked(nav["status"], page.content())
+            except Exception:  # page.content() raises mid-redirect
+                return True
+
+        deadline = time.monotonic() + CHALLENGE_WAIT_S
+        while challenged() and time.monotonic() < deadline:
+            time.sleep(1)
+        if challenged():
+            raise RuntimeError(f"challenge still present on {url}")
+
+        cookies = {c["name"]: str(c["value"]) for c in page.context.cookies()}
+        headers = {"user-agent": page.evaluate("navigator.userAgent")}
+    return cookies, headers
 
 
 def refresh_session(store, url, seen_cookies=None):

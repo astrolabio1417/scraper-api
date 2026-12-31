@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-RUN scrapling install
+RUN playwright install-deps firefox && python -m camoucat fetch
 
 COPY . .
 

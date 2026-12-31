@@ -8,7 +8,7 @@ Small Flask API that fetches pages through a normal HTTP session first and falls
 - `GET /api/download` for streaming a remote file or response body
 - `GET /api/session` for inspecting cached sessions by domain
 - Per-domain in-memory session cache for headers and cookies
-- Cloudflare-aware fallback using Scrapling's `StealthySession` (stealth Chromium) and `curl_cffi` TLS impersonation
+- Cloudflare-aware fallback using Camoucat (formerly Camoufox, a stealth Firefox) and `curl_cffi` TLS impersonation
 
 ## Layout
 
@@ -16,7 +16,7 @@ Small Flask API that fetches pages through a normal HTTP session first and falls
 |---|---|
 | `app.py` | Flask routes. Parses and validates input, delegates, serialises. |
 | `escalation.py` | `FetchRequest` and the plain → root stealth → target stealth policy. |
-| `transport.py` | curl_cffi requests and the Scrapling stealth run. |
+| `transport.py` | curl_cffi requests and the Camoucat stealth run. |
 | `sessions.py` | `SessionStore`: per-domain cookies, verdicts and cooldowns. |
 | `cloudflare.py` | Challenge detection. Stdlib only. |
 
@@ -28,7 +28,8 @@ Install dependencies:
 
 ```bash
 pip install -r requirements.txt pytest ruff
-scrapling install
+playwright install-deps firefox
+python -m camoucat fetch
 ```
 
 Start the API:
@@ -125,13 +126,12 @@ curl "http://localhost:5001/api/session?domain=example.com"
 |---|---|---|
 | `proxy` | unset | Proxy URL for both paths, e.g. `socks5://user:pass@host:1080` |
 | `STEALTH_COOLDOWN_S` | `900` | Seconds to stop launching browsers at a domain after stealth failed |
-| `CHALLENGE_WAIT_S` | `30` | Seconds to wait for a challenge to clear in the browser |
-| `SOLVE_IDLE_MS` | `5000` | Cap on each network-idle wait during a solve; a challenge page never goes idle |
+| `CHALLENGE_WAIT_S` | `90` | Seconds to wait for a challenge to clear in the browser |
 | `RENEW_AFTER_S` | `600` | Age at which a solved session is re-solved in the background; keep it under the site's clearance lifetime |
 | `LOG_LEVEL` | `INFO` | Python logging level |
 
 ## Notes
 
 - Session data is stored in memory only and is lost when the process restarts.
-- The stealth fallback may launch a headless Chromium and take longer than a normal request.
+- The stealth fallback may launch a headless Firefox and take longer than a normal request.
 - The API is intended for scraping-friendly use cases where some targets require browser-based challenge solving.
