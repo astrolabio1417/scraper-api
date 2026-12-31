@@ -113,7 +113,14 @@ def run_stealth(url):
     An unchallenged page yields a jar with no clearance in it."""
     log.info("[stealth] Starting run on %s.", url)
     with Camoucat(
-        headless=True, humanize=True, geoip=True, proxy=browser_proxy(), telemetry=False
+        headless=True,
+        humanize=True,
+        # a Linux identity stalls on Turnstile; the standard build claims Windows only when forced
+        os="windows",
+        i_know_what_im_doing=True,
+        geoip=True,
+        proxy=browser_proxy(),
+        telemetry=False,
     ) as browser:
         page = browser.new_page()
         nav = {"status": 200}
